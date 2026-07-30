@@ -13,6 +13,7 @@ import streamlit as st
 
 from fetch import fetch_pageviews
 from detect import add_anomaly_flags
+from revisions import explain_anomalies
 
 st.set_page_config(page_title="Wikipedia Pageview Anomalies", layout="wide")
 
@@ -32,6 +33,15 @@ with st.sidebar:
     end = st.date_input("End", today)
     window = st.slider("Baseline window (days)", 7, 90, 30)
     threshold = st.slider("Anomaly threshold (mod z-score)", 2.0, 8.0, 3.5, 0.5)
+    explain = st.checkbox(
+        "Explain spikes from edit history",
+        value=True,
+        help=(
+            "Looks up what editors changed on each flagged day. Costs one "
+            "extra request per day explained."
+        ),
+    )
+    max_explained = st.slider("Days to explain", 1, 20, 5, disabled=not explain)
     run = st.button("Fetch & analyse", type="primary")
 
 if run:
@@ -68,6 +78,34 @@ if run:
                     .assign(mod_zscore=lambda d: d["mod_zscore"].round(2)),
                     use_container_width=True,
                 )
+
+                if explain:
+                    st.subheader("What changed on those days")
+                    st.caption(
+                        "Edit activity on the article itself. Editors tend "
+                        "to update a page when attention arrives, and their "
+                        "summaries often name the event — but this is "
+                        "context to read, not an explanation to trust."
+                    )
+                    with st.spinner("Reading edit history..."):
+                        context = explain_anomalies(
+                            flagged, article, max_days=max_explained
+                        )
+                    for _, row in context.iterrows():
+                        header = (
+                            f"{row['date']} — {int(row['views']):,} views "
+                            f"(z={row['mod_zscore']:.1f}) · "
+                            f"{row['n_edits']} edits by {row['n_editors']}"
+                        )
+                        with st.expander(header):
+                            if row["summaries"]:
+                                for summary in row["summaries"]:
+                                    st.markdown(f"- {summary}")
+                            else:
+                                st.write(
+                                    "No edits that day — the spike drew "
+                                    "readers but not editors."
+                                )
             st.caption(f"Data accessed: {dt.date.today().isoformat()}")
     except requests.HTTPError as exc:
         # The API answers 404 for an unknown title, so this — not the

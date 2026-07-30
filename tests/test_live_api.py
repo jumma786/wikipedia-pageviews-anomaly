@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from fetch import fetch_pageviews  # noqa: E402
+from revisions import fetch_revisions, summarise_day  # noqa: E402
 
 pytestmark = pytest.mark.live
 
@@ -78,3 +79,52 @@ def test_unknown_article_raises():
         fetch_pageviews(
             "Nonexistent_article_qwertyuiop_12345", "20240101", "20240103"
         )
+
+
+# --- MediaWiki Action API (revision history) --------------------------
+
+
+def test_revisions_match_documented_contract():
+    """A settled historical day: DeepSeek during its late-January surge.
+
+    Past revisions are immutable, so a failure means the API changed.
+    """
+    day = dt.date(2025, 1, 31)
+    revs = fetch_revisions("DeepSeek", day, day)
+
+    assert list(revs.columns) == [
+        "timestamp",
+        "date",
+        "user",
+        "comment",
+        "size",
+    ]
+    assert len(revs) > 10
+    assert (revs["date"] == day).all()
+    assert revs["timestamp"].is_monotonic_increasing
+    assert revs["user"].nunique() > 1
+
+
+def test_revisions_respect_the_requested_window():
+    start, end = dt.date(2025, 1, 30), dt.date(2025, 1, 31)
+    revs = fetch_revisions("DeepSeek", start, end)
+
+    assert revs["date"].min() >= start
+    assert revs["date"].max() <= end
+
+
+def test_summaries_are_extracted_from_live_edits():
+    day = dt.date(2025, 1, 31)
+    summary = summarise_day(fetch_revisions("DeepSeek", day, day))
+
+    assert summary["n_edits"] > 10
+    assert summary["n_editors"] > 1
+    assert summary["summaries"], "expected at least one edit summary"
+
+
+def test_missing_page_returns_empty_not_error():
+    """Unlike the pageview API, this one reports a missing page in-band."""
+    day = dt.date(2025, 1, 31)
+    revs = fetch_revisions("Nonexistent_article_qwertyuiop_12345", day, day)
+
+    assert revs.empty
