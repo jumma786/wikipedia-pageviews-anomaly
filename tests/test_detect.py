@@ -105,6 +105,107 @@ def test_invalid_direction_rejected():
         add_anomaly_flags(_series([1000] * 40), direction="sideways")
 
 
+# --- weekly seasonality -----------------------------------------------
+
+
+def _weekly(n_days=120, weekday=1000, weekend=500, start_monday=True):
+    """A series with a hard weekday/weekend split and no other noise."""
+    start = dt.date(2025, 1, 6) if start_monday else dt.date(2025, 1, 1)
+    views, dates = [], []
+    for i in range(n_days):
+        day = start + dt.timedelta(days=i)
+        dates.append(day)
+        views.append(weekend if day.weekday() >= 5 else weekday)
+    return pd.DataFrame({"date": dates, "views": views})
+
+
+def test_weekday_factors_recover_the_weekly_shape():
+    out = add_anomaly_flags(_weekly())
+    out["weekday"] = pd.to_datetime(out["date"]).dt.weekday
+    settled = out[out["dow_factor"].notna()].iloc[40:]
+
+    weekday_factor = settled[settled["weekday"] < 5]["dow_factor"].median()
+    weekend_factor = settled[settled["weekday"] >= 5]["dow_factor"].median()
+
+    # Weekdays are the majority, so the all-days median sits at 1000.
+    assert weekday_factor == pytest.approx(1.0, abs=0.05)
+    assert weekend_factor == pytest.approx(0.5, abs=0.05)
+
+
+def test_weekend_spike_is_invisible_without_adjustment():
+    """The case that motivates this: a big Saturday still sits below the
+    all-days median, so an unadjusted baseline scores it as *quiet*."""
+    df = _weekly()
+    saturday = df.index[pd.to_datetime(df["date"]).dt.weekday == 5][12]
+    df.loc[saturday, "views"] = 900  # 1.8x a normal Saturday, below weekdays
+
+    unadjusted = add_anomaly_flags(df, seasonal=False)
+    adjusted = add_anomaly_flags(df, seasonal=True)
+
+    assert unadjusted.loc[saturday, "mod_zscore"] < 0
+    assert bool(unadjusted.loc[saturday, "is_anomaly"]) is False
+    assert adjusted.loc[saturday, "mod_zscore"] > 0
+    assert bool(adjusted.loc[saturday, "is_anomaly"]) is True
+
+
+def test_adjustment_tightens_the_spread_on_a_cyclical_series():
+    """The weekly cycle otherwise inflates the noise estimate, which
+    desensitises the detector to genuine spikes."""
+    df = _weekly()
+
+    unadjusted = add_anomaly_flags(df, seasonal=False)
+    adjusted = add_anomaly_flags(df, seasonal=True)
+
+    assert adjusted["scale"].median() < unadjusted["scale"].median()
+
+
+def test_expected_traffic_is_reported_per_weekday():
+    out = add_anomaly_flags(_weekly()).dropna(subset=["baseline_median"])
+    out["weekday"] = pd.to_datetime(out["date"]).dt.weekday
+
+    weekend = out[out["weekday"] >= 5]["baseline_median"].median()
+    weekday = out[out["weekday"] < 5]["baseline_median"].median()
+
+    # Reported in raw views, so it reads as "expected traffic for a Sunday".
+    assert weekend == pytest.approx(500, rel=0.1)
+    assert weekday == pytest.approx(1000, rel=0.1)
+
+
+def test_seasonal_off_leaves_every_factor_at_one():
+    out = add_anomaly_flags(_weekly(), seasonal=False)
+
+    assert (out["dow_factor"] == 1.0).all()
+
+
+def test_factors_use_only_prior_days():
+    # Nothing to learn from yet, so the earliest days must not be adjusted.
+    out = add_anomaly_flags(_weekly())
+
+    assert (out.loc[:13, "dow_factor"] == 1.0).all()
+
+
+def test_flat_series_gets_no_spurious_adjustment():
+    dates = [dt.date(2025, 1, 1) + dt.timedelta(days=i) for i in range(60)]
+    out = add_anomaly_flags(pd.DataFrame({"date": dates, "views": [800] * 60}))
+
+    assert (out["dow_factor"] == 1.0).all()
+
+
+def test_extreme_factors_are_bounded():
+    """A near-zero weekday would otherwise divide the day into orbit."""
+    dates = [dt.date(2025, 1, 6) + dt.timedelta(days=i) for i in range(120)]
+    views = [1 if d.weekday() == 6 else 5000 for d in dates]
+    out = add_anomaly_flags(pd.DataFrame({"date": dates, "views": views}))
+
+    assert out["dow_factor"].min() >= 1 / 3
+    assert out["dow_factor"].max() <= 3.0
+
+
+def test_seasonal_requires_dates():
+    with pytest.raises(ValueError, match="needs a 'date' column"):
+        add_anomaly_flags(pd.DataFrame({"views": [1000] * 40}), seasonal=True)
+
+
 def test_threshold_is_respected():
     rng = np.random.default_rng(2)
     views = rng.normal(1000, 50, 90).round().astype(int)

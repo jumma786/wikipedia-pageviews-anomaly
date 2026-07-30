@@ -33,6 +33,15 @@ with st.sidebar:
     end = st.date_input("End", today)
     window = st.slider("Baseline window (days)", 7, 90, 30)
     threshold = st.slider("Anomaly threshold (mod z-score)", 2.0, 8.0, 3.5, 0.5)
+    seasonal = st.checkbox(
+        "Adjust for day of week",
+        value=True,
+        help=(
+            "Pageviews follow a weekly rhythm. Without this, a busy "
+            "Monday looks like news and a genuine weekend event can "
+            "score below average."
+        ),
+    )
     explain = st.checkbox(
         "Explain spikes from edit history",
         value=True,
@@ -58,7 +67,9 @@ if run:
         if df.empty:
             st.warning("No data returned. Check the article title spelling.")
         else:
-            flagged = add_anomaly_flags(df, window=window, threshold=threshold)
+            flagged = add_anomaly_flags(
+                df, window=window, threshold=threshold, seasonal=seasonal
+            )
             anomalies = flagged[flagged["is_anomaly"]]
 
             col1, col2, col3 = st.columns(3)

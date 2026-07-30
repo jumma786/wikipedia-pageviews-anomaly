@@ -44,6 +44,7 @@ def scan_watchlist(
     window: int = 30,
     threshold: float = 3.5,
     min_ratio: float = 2.0,
+    seasonal: bool = True,
     explain: bool = True,
     top_n: int = 3,
     pause: float = 0.1,
@@ -90,7 +91,10 @@ def scan_watchlist(
                 continue
 
             flagged = add_anomaly_flags(
-                views, window=window, threshold=threshold
+                views,
+                window=window,
+                threshold=threshold,
+                seasonal=seasonal,
             )
             recent = flagged[flagged["is_anomaly"] & (flagged["date"] >= cutoff)]
             recent = recent[
@@ -235,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Also require this multiple of baseline (default: 2.0).",
     )
     parser.add_argument(
+        "--no-seasonal",
+        action="store_true",
+        help="Score against a flat baseline, ignoring the weekly cycle.",
+    )
+    parser.add_argument(
         "--no-explain",
         action="store_true",
         help="Skip edit-history lookups (faster, fewer requests).",
@@ -250,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         window=args.window,
         threshold=args.threshold,
         min_ratio=args.min_ratio,
+        seasonal=not args.no_seasonal,
         explain=not args.no_explain,
     )
     digest = render_digest(result)
