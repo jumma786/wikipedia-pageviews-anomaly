@@ -51,6 +51,7 @@ That output is generated unattended, on a schedule, at zero cost.
 | Score each day against a robust, leakage-free baseline | `src/detect.py` |
 | Explain a flagged day from the article's edit history | `src/revisions.py` |
 | Scan a watchlist unattended and digest what moved | `src/watchlist.py` |
+| Group topics that surged together into co-spikes | `src/watchlist.py` |
 | Explore a single topic interactively | `src/app.py` |
 
 No API keys. No paid services. No accounts.
@@ -136,6 +137,23 @@ that day, and `Nvidia` on the strength of an edit reading *"Filled in 1
 bare reference(s) with reFill 2"*. A report that cries wolf stops being
 read.
 
+### 5. Co-spikes, because corroboration beats a lone flag
+
+One topic spiking is a prompt to investigate. Several unrelated topics
+spiking on the same day is a lead — one event routinely lights up its
+whole neighbourhood of topics at once, and the shared date is the tell.
+A chip-export headline moves `Nvidia`, `DeepSeek`, and `Rare-earth
+element` together; a lone `Cobalt` flag with no company is easy to
+dismiss, but the same flag alongside two related surges the same day is a
+story.
+
+The digest groups movers whose peaks fall on the same or adjacent days
+(`--cluster-days`, default 1) and surfaces those clusters at the top,
+above the per-topic detail. Grouping is single-linkage over the peak
+dates; the recent window is only a few days wide, so a cluster cannot run
+away. A co-spike needs at least two topics — a group of one is just a
+mover, already listed below.
+
 ---
 
 ## Quickstart
@@ -180,6 +198,7 @@ python src/watchlist.py --no-explain
 | `--min-ratio` | `2.0` | Materiality gate |
 | `--no-seasonal` | off | Score against a flat baseline |
 | `--no-explain` | off | Skip edit-history lookups |
+| `--cluster-days` | `1` | Peaks this close count as one co-spike |
 
 A failing title is recorded and skipped — one bad entry cannot sink the
 run. The process exits non-zero only if every title failed.
@@ -232,11 +251,11 @@ front-ends over the same three primitives.
 
 ## Testing
 
-**81 tests**, split by whether they touch the network:
+**92 tests**, split by whether they touch the network:
 
 | Suite | Count | Network | Runs |
 |---|---|---|---|
-| Offline | 73 | stubbed | every push and pull request |
+| Offline | 84 | stubbed | every push and pull request |
 | Live contract | 8 | real APIs | nightly, and on demand |
 
 ```bash

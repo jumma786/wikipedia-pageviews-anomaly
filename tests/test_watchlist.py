@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import watchlist  # noqa: E402
 from watchlist import (  # noqa: E402
+    _date_span,
     _plural,
+    find_cospikes,
     load_watchlist,
     main,
     render_digest,
@@ -186,6 +188,112 @@ def test_quiet_articles_cost_no_edit_lookup(apis):
     assert apis["explained"] == []
 
 
+# --- find_cospikes ----------------------------------------------------
+
+
+def _mover(article, day, z=10.0):
+    """A minimal mover entry, the shape scan_watchlist emits."""
+    return {"article": article, "date": day, "mod_zscore": z}
+
+
+def test_no_cospike_from_a_single_mover():
+    assert find_cospikes([_mover("DeepSeek", END)]) == []
+
+
+def test_same_day_movers_cluster():
+    movers = [_mover("DeepSeek", END), _mover("Nvidia", END)]
+
+    clusters = find_cospikes(movers)
+
+    assert len(clusters) == 1
+    assert clusters[0]["start"] == clusters[0]["end"] == END
+    assert {e["article"] for e in clusters[0]["articles"]} == {
+        "DeepSeek",
+        "Nvidia",
+    }
+
+
+def test_adjacent_days_cluster_within_tolerance():
+    yesterday = END - dt.timedelta(days=1)
+    movers = [_mover("DeepSeek", END), _mover("Nvidia", yesterday)]
+
+    clusters = find_cospikes(movers, cluster_days=1)
+
+    assert len(clusters) == 1
+    assert clusters[0]["start"] == yesterday
+    assert clusters[0]["end"] == END
+
+
+def test_far_apart_movers_do_not_cluster():
+    two_days_back = END - dt.timedelta(days=2)
+    movers = [_mover("DeepSeek", END), _mover("Nvidia", two_days_back)]
+
+    assert find_cospikes(movers, cluster_days=1) == []
+
+
+def test_singletons_are_dropped_but_real_clusters_kept():
+    movers = [
+        _mover("DeepSeek", END, z=40),
+        _mover("Nvidia", END, z=30),
+        _mover("Measles", END - dt.timedelta(days=5)),  # lone, far off
+    ]
+
+    clusters = find_cospikes(movers, cluster_days=1)
+
+    assert len(clusters) == 1
+    assert {e["article"] for e in clusters[0]["articles"]} == {
+        "DeepSeek",
+        "Nvidia",
+    }
+
+
+def test_cluster_members_are_ordered_strongest_first():
+    movers = [_mover("Weak", END, z=5), _mover("Strong", END, z=90)]
+
+    clusters = find_cospikes(movers)
+
+    assert [e["article"] for e in clusters[0]["articles"]] == [
+        "Strong",
+        "Weak",
+    ]
+
+
+def test_larger_clusters_sort_ahead_of_smaller():
+    day_a = END
+    day_b = END - dt.timedelta(days=4)
+    movers = [
+        _mover("A1", day_a, z=10),
+        _mover("A2", day_a, z=9),
+        _mover("A3", day_a, z=8),
+        _mover("B1", day_b, z=99),  # higher score, but a pair
+        _mover("B2", day_b, z=98),
+    ]
+
+    clusters = find_cospikes(movers, cluster_days=1)
+
+    assert [len(c["articles"]) for c in clusters] == [3, 2]
+
+
+def test_cospikes_flow_through_scan(apis):
+    apis["series"]["DeepSeek"] = _views("DeepSeek", spike_on=END)
+    apis["series"]["Nvidia"] = _views("Nvidia", spike_on=END)
+
+    result = scan_watchlist(["DeepSeek", "Nvidia"], end=END, pause=0)
+
+    assert len(result["cospikes"]) == 1
+    assert {
+        e["article"] for e in result["cospikes"][0]["articles"]
+    } == {"DeepSeek", "Nvidia"}
+
+
+def test_date_span_collapses_a_single_day():
+    assert _date_span(END, END) == "2025-02-01"
+    assert (
+        _date_span(END - dt.timedelta(days=1), END)
+        == "2025-01-31–2025-02-01"
+    )
+
+
 # --- render_digest ----------------------------------------------------
 
 
@@ -243,6 +351,26 @@ def test_digest_notes_a_spike_with_no_edits(apis):
     text = render_digest(scan_watchlist(["Cobalt"], end=END, pause=0))
 
     assert "readers arrived, editors did not" in text
+
+
+def test_digest_shows_a_cospike_section(apis):
+    apis["series"]["DeepSeek"] = _views("DeepSeek", spike_on=END)
+    apis["series"]["Nvidia"] = _views("Nvidia", spike_on=END)
+
+    text = render_digest(
+        scan_watchlist(["DeepSeek", "Nvidia"], end=END, pause=0)
+    )
+
+    assert "## Co-spikes" in text
+    assert "**2025-02-01** — DeepSeek, Nvidia" in text
+
+
+def test_digest_omits_cospike_section_when_none(apis):
+    apis["series"]["DeepSeek"] = _views("DeepSeek", spike_on=END)
+
+    text = render_digest(scan_watchlist(["DeepSeek"], end=END, pause=0))
+
+    assert "## Co-spikes" not in text
 
 
 def test_empty_watchlist_renders_cleanly():

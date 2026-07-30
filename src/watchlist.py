@@ -47,6 +47,7 @@ def scan_watchlist(
     seasonal: bool = True,
     explain: bool = True,
     top_n: int = 3,
+    cluster_days: int = 1,
     pause: float = 0.1,
 ) -> dict:
     """Check each article for a recent anomaly.
@@ -65,13 +66,16 @@ def scan_watchlist(
                 1.2x move clears z=3.5 while meaning nothing, and an
                 unattended digest that cries wolf stops being read.
     explain : Look up edit history for the days that flagged.
+    cluster_days : Peaks this many days apart or closer are treated as
+                   one co-spike. Reported under "cospikes".
     pause : Courtesy delay between articles, in seconds.
 
     Returns
     -------
     {"end": date, "recent_days": int, "moved": [...], "quiet": [...],
-     "errors": [...]} — `moved` holds the strongest recent anomaly per
-    article, ordered by score.
+     "errors": [...], "cospikes": [...]} — `moved` holds the strongest
+    recent anomaly per article, ordered by score; `cospikes` groups the
+    movers that surged together.
     """
     end = end or dt.date.today() - dt.timedelta(days=PUBLICATION_LAG_DAYS)
     start = end - dt.timedelta(days=lookback_days)
@@ -144,11 +148,74 @@ def scan_watchlist(
         "moved": moved,
         "quiet": quiet,
         "errors": errors,
+        "cospikes": find_cospikes(moved, cluster_days=cluster_days),
     }
+
+
+def find_cospikes(moved: list[dict], cluster_days: int = 1) -> list[dict]:
+    """Group movers that surged on the same or adjacent days.
+
+    A single topic spiking is a prompt to investigate; several unrelated
+    topics spiking together is a lead. One event — an export ban, an
+    outage, a market lurch — routinely lights up its whole neighbourhood
+    of topics at once, and the shared date is the tell. This turns a flat
+    list of movers into "these three moved together, and here is when".
+
+    Clustering is single-linkage over the peak dates: sort the movers by
+    day and start a fresh cluster whenever the gap to the previous day
+    exceeds `cluster_days`. Chaining is a known failure mode of
+    single-linkage, but the recent window is only a few days wide, so a
+    cluster can never span more than that.
+
+    Only genuine co-spikes are returned — clusters of two or more topics,
+    largest first, then by peak score. Each is:
+        {"start": date, "end": date, "articles": [entry, ...]}
+    with `articles` ordered strongest-first and pointing at the same
+    mover dicts `scan_watchlist` already built.
+    """
+    if len(moved) < 2:
+        return []
+
+    by_date = sorted(moved, key=lambda e: e["date"])
+    groups: list[list[dict]] = [[by_date[0]]]
+    for entry in by_date[1:]:
+        if (entry["date"] - groups[-1][-1]["date"]).days <= cluster_days:
+            groups[-1].append(entry)
+        else:
+            groups.append([entry])
+
+    cospikes = []
+    for group in groups:
+        if len(group) < 2:
+            continue
+        members = sorted(group, key=lambda e: e["mod_zscore"], reverse=True)
+        cospikes.append(
+            {
+                "start": min(e["date"] for e in group),
+                "end": max(e["date"] for e in group),
+                "articles": members,
+            }
+        )
+
+    cospikes.sort(
+        key=lambda c: (
+            len(c["articles"]),
+            max(e["mod_zscore"] for e in c["articles"]),
+        ),
+        reverse=True,
+    )
+    return cospikes
 
 
 def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _date_span(start: dt.date, end: dt.date) -> str:
+    """One date, or a range when the cluster straddles more than a day."""
+    if start == end:
+        return start.isoformat()
+    return f"{start.isoformat()}–{end.isoformat()}"
 
 
 def render_digest(result: dict) -> str:
@@ -168,6 +235,22 @@ def render_digest(result: dict) -> str:
         f"{result['recent_days']} days."
     )
     out.append("")
+
+    cospikes = result.get("cospikes", [])
+    if cospikes:
+        out.append("## Co-spikes")
+        out.append(
+            "Topics that surged together — a shared date is often a "
+            "shared cause. Detail for each is below."
+        )
+        out.append("")
+        for cluster in cospikes:
+            names = ", ".join(e["article"] for e in cluster["articles"])
+            out.append(
+                f"- **{_date_span(cluster['start'], cluster['end'])}** — "
+                f"{names}"
+            )
+        out.append("")
 
     for entry in moved:
         ratio = entry["views"] / entry["baseline"] if entry["baseline"] else 0
@@ -248,6 +331,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Skip edit-history lookups (faster, fewer requests).",
     )
+    parser.add_argument(
+        "--cluster-days",
+        type=int,
+        default=1,
+        help="Group peaks this many days apart as one co-spike (default: 1).",
+    )
     args = parser.parse_args(argv)
 
     articles = load_watchlist(args.file)
@@ -261,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
         min_ratio=args.min_ratio,
         seasonal=not args.no_seasonal,
         explain=not args.no_explain,
+        cluster_days=args.cluster_days,
     )
     digest = render_digest(result)
 
