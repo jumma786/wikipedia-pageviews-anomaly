@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-import pandas as pd
+import requests
 import streamlit as st
 
 from fetch import fetch_pageviews
@@ -35,6 +35,9 @@ with st.sidebar:
     run = st.button("Fetch & analyse", type="primary")
 
 if run:
+    if start > end:
+        st.error("Start date is after the end date — swap them and try again.")
+        st.stop()
     try:
         with st.spinner("Fetching from Wikimedia..."):
             df = fetch_pageviews(
@@ -66,6 +69,19 @@ if run:
                     use_container_width=True,
                 )
             st.caption(f"Data accessed: {dt.date.today().isoformat()}")
+    except requests.HTTPError as exc:
+        # The API answers 404 for an unknown title, so this — not the
+        # df.empty branch below — is where a typo actually lands.
+        if exc.response is not None and exc.response.status_code == 404:
+            st.warning(
+                f"Wikipedia has no article called “{article}”. Check the "
+                "spelling and capitalisation — titles are case-sensitive "
+                "after the first letter (e.g. “Machine learning”)."
+            )
+        else:
+            st.error(f"Wikimedia returned an error: {exc}")
+    except requests.RequestException as exc:
+        st.error(f"Could not reach Wikimedia: {exc}")
     except Exception as exc:  # noqa: BLE001
         st.error(f"Request failed: {exc}")
 else:

@@ -17,6 +17,7 @@ def add_anomaly_flags(
     threshold: float = 3.5,
     min_periods: int = 14,
     min_scale: float = 1.0,
+    direction: str = "up",
 ) -> pd.DataFrame:
     """Flag anomalous days using a robust rolling z-score (median/MAD).
 
@@ -30,6 +31,8 @@ def add_anomaly_flags(
                   get NaN scores and are not flagged.
     min_scale : Floor on the estimated spread, in views. Stops a flat
                 baseline from producing an undefined (or absurd) score.
+    direction : Which side to flag — "up" (surges, the default), "down"
+                (collapses in attention), or "both".
 
     Returns
     -------
@@ -41,6 +44,11 @@ def add_anomaly_flags(
     The window is TRAILING (shifted by 1) so a day is scored only
     against days strictly before it — no look-ahead leakage.
     """
+    if direction not in {"up", "down", "both"}:
+        raise ValueError(
+            f"direction must be 'up', 'down' or 'both', got {direction!r}"
+        )
+
     out = df.copy().reset_index(drop=True)
     views = out["views"].astype(float)
 
@@ -65,7 +73,18 @@ def add_anomaly_flags(
     out["mad"] = mad
     out["scale"] = scale
     out["mod_zscore"] = mod_z
-    out["is_anomaly"] = (mod_z.abs() > threshold).fillna(False)
+
+    # Default to surges only: the question this project asks is about rising
+    # attention, and on a quiet series a modest dip clears the threshold
+    # without meaning much. "down"/"both" stay available for callers who
+    # care about attention collapsing.
+    if direction == "up":
+        flagged = mod_z > threshold
+    elif direction == "down":
+        flagged = mod_z < -threshold
+    else:
+        flagged = mod_z.abs() > threshold
+    out["is_anomaly"] = flagged.fillna(False).astype(bool)
     return out
 
 

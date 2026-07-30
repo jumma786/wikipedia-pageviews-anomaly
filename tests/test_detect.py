@@ -69,6 +69,42 @@ def test_flat_baseline_tolerates_tiny_deviation():
     assert out["is_anomaly"].sum() == 0
 
 
+def test_drops_are_ignored_by_default():
+    # A collapse in attention is a real event but not the one this project
+    # asks about, and on quiet series it fires on trivial dips.
+    rng = np.random.default_rng(3)
+    views = rng.normal(1000, 50, 90).round().astype(int)
+    views[70] = 10
+    out = add_anomaly_flags(_series(views))
+    assert out["is_anomaly"].sum() == 0
+    assert out.loc[70, "mod_zscore"] < -3.5  # scored, just not flagged
+
+
+def test_direction_down_flags_only_drops():
+    rng = np.random.default_rng(4)
+    views = rng.normal(1000, 50, 90).round().astype(int)
+    views[40] = 10
+    views[70] = 6000
+    out = add_anomaly_flags(_series(views), direction="down")
+    assert bool(out.loc[40, "is_anomaly"]) is True
+    assert bool(out.loc[70, "is_anomaly"]) is False
+
+
+def test_direction_both_flags_either_side():
+    rng = np.random.default_rng(5)
+    views = rng.normal(1000, 50, 90).round().astype(int)
+    views[40] = 10
+    views[70] = 6000
+    out = add_anomaly_flags(_series(views), direction="both")
+    assert bool(out.loc[40, "is_anomaly"]) is True
+    assert bool(out.loc[70, "is_anomaly"]) is True
+
+
+def test_invalid_direction_rejected():
+    with pytest.raises(ValueError, match="direction must be"):
+        add_anomaly_flags(_series([1000] * 40), direction="sideways")
+
+
 def test_threshold_is_respected():
     rng = np.random.default_rng(2)
     views = rng.normal(1000, 50, 90).round().astype(int)
