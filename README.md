@@ -39,6 +39,10 @@ here worth a human look."
   editors rather than the event that drew the crowd.
 - **Dashboard** (`src/app.py`) — a Streamlit app to query any article,
   visualise the series, and list flagged days with that context inline.
+- **Digest** (`src/watchlist.py`) — scans a list of topics unattended
+  and reports only the ones that moved. This is the form the signal is
+  actually useful in: nobody checks fifty pages by hand, and CI runs it
+  nightly for free.
 
 ## Example
 
@@ -93,7 +97,39 @@ python -m pytest tests/ -q -m live
 
 # launch the dashboard
 streamlit run src/app.py
+
+# or scan a whole watchlist at once
+python src/watchlist.py --file watchlist.txt
+python src/watchlist.py --end 2025-02-01 --min-ratio 3    # backfill, stricter
 ```
+
+## Watchlist digest
+
+Edit `watchlist.txt` — one article title per line, `#` for comments —
+and the digest reports only the topics that moved:
+
+```
+# Attention digest — 2025-02-01
+
+**1 of 2** topics moved in the last 3 days.
+
+## DeepSeek
+**241,590 views** on 2025-01-30 — 76.1× the 3,175/day baseline (z=172.6)
+
+93 edits by 31 editors:
+- comparison of Chatgpt and deepskeek
+- Real cost and export restrictions: rewrite for grammar and clarity
+
+### Quiet (1)
+Aluminium
+```
+
+A day must clear **both** the z-score threshold and a materiality floor
+(`--min-ratio`, default 2× baseline). Significance alone is too loose
+for an unattended report: on a very stable article a 1.2× move clears
+z=3.5 while meaning nothing, and a digest that cries wolf stops getting
+read. One failing title is recorded and skipped rather than sinking the
+run.
 
 ## Project structure
 
@@ -103,13 +139,16 @@ wikipedia-pageviews-anomaly/
 │   ├── fetch.py      # Wikimedia Pageviews API client
 │   ├── detect.py     # robust rolling z-score anomaly detection
 │   ├── revisions.py  # edit-history lookup: why a day spiked
+│   ├── watchlist.py  # multi-topic scan + Markdown digest
 │   └── app.py        # Streamlit dashboard
 ├── tests/
 │   ├── test_detect.py     # detection logic, synthetic series
 │   ├── test_fetch.py      # pageview client, network stubbed out
 │   ├── test_revisions.py  # edit-history client, network stubbed out
+│   ├── test_watchlist.py  # digest scan and rendering, both APIs stubbed
 │   └── test_live_api.py   # contract tests against both real APIs
 ├── .github/workflows/ci.yml
+├── watchlist.txt
 ├── pytest.ini
 ├── requirements.txt
 └── README.md
@@ -137,6 +176,10 @@ Two jobs, deliberately separated:
   and 3.12, for every push and pull request. No network, so a Wikimedia
   outage can never fail an unrelated commit.
 - **Live API contract** — runs on a daily schedule (and on demand via
-  *Run workflow*), checking that the real endpoint still answers in the
-  shape the client expects. The API is this project's only external
-  dependency; this is what notices when it changes.
+  *Run workflow*), checking that both real endpoints still answer in the
+  shape the clients expect. Those APIs are this project's only external
+  dependencies; this is what notices when they change.
+- **Attention digest** — same schedule, scans `watchlist.txt` and
+  publishes the result to the run summary, so it is readable from the
+  Actions page with nothing to download and no commits added to the
+  repo. Also kept as an artifact for 30 days.

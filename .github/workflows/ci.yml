@@ -54,3 +54,32 @@ jobs:
           pip install -r requirements.txt
       - name: Probe the Wikimedia Pageviews API
         run: python -m pytest tests/ -q -m live
+
+  digest:
+    name: Attention digest
+    # Same trigger as the live checks: this is the unattended run the
+    # watchlist exists for.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Scan the watchlist
+        run: python src/watchlist.py --file watchlist.txt --out digest.md
+      - name: Publish to the run summary
+        # Renders on the Actions run page, so reading the digest costs
+        # no downloads and leaves no commits behind.
+        run: cat digest.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the digest as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ github.run_id }}
+          path: digest.md
+          retention-days: 30

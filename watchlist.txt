@@ -1,0 +1,21 @@
+# Topics to watch, one article title per line.
+# Titles must match Wikipedia exactly (case-sensitive after the first letter).
+# Blank lines and everything after a # are ignored.
+
+# --- AI / compute ---
+DeepSeek
+Nvidia
+OpenAI
+Anthropic
+Large language model
+
+# --- Materials & energy ---
+Aluminium
+Lithium
+Cobalt
+Rare-earth element
+Nuclear power
+
+# --- Public health ---
+Measles
+Influenza
